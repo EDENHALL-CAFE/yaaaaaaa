@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>USB - Campo Exterior Analítico Estático RA</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body, html { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: monospace; }
+  
+  video#webcam {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    object-fit: cover; z-index: 1;
+  }
+  
+  canvas#c {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    z-index: 2;
+  }
+
+  #btn-permiso {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 4; padding: 14px 28px; background: #00ffcc; color: #000;
+    border: none; font-weight: bold; border-radius: 5px; cursor: pointer;
+    box-shadow: 0 4px 15px rgba(0,255,204,0.4); font-family: monospace;
+    font-size: 12px; letter-spacing: 1px;
+  }
+</style>
+</head>
+<body>
+
+<video id="webcam" autoplay playsinline muted></video>
+<canvas id="c"></canvas>
+
+<button id="btn-permiso">INICIAR ENTORNO RA (GIROSCOPIO)</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// 1. ECUACIÓN MATEMÁTICA DEL CAMPO ASIGNADO
+function F(x, y, z) {
+  return { 
+    x: x + 2 * y, 
+    y: (y * z) + 1, 
+    z: x - (y * y) 
+  };
+}
+
+// 2. CAPTURA DE CÁMARA
+const video = document.getElementById('webcam');
+navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false })
+  .then(stream => { video.srcObject = stream; })
+  .catch(err => console.error(err));
+
+// 3. ENTORNO THREE.JS
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(7, 11, 15); 
+camera.lookAt(0, 7, 0);
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), alpha: true, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const grupoMatematico = new THREE.Group();
+scene.add(grupoMatematico);
+
+// =========================================================================
+// 4. GENERACIÓN DEL CAMPO EXTERIOR TOTALMENTE ESTÁTICO
+// =========================================================================
+// Pasos optimizados para una distribución limpia y espaciada de vectores
+const STEP_XZ = 1.05; 
+const STEP_Y = 1.45; 
+
+for (let x = -4; x <= 4; x += STEP_XZ) {
+  for (let y = 0; y <= 15; y += STEP_Y) { 
+    for (let z = -4; z <= 4; z += STEP_XZ) {
+
+      const distRadioCuadrado = x*x + z*z;
+      let radioMaximoEnEsaAltura = 0;
+      let dentroDeLaPieza = false;
+
+      // Filtro Geométrico del Alfil (Basado en las ecuaciones del proyecto)
+      if (y >= 0 && y < 2) {
+        radioMaximoEnEsaAltura = 3.5 - 0.75 * y;
+        if (distRadioCuadrado <= radioMaximoEnEsaAltura * radioMaximoEnEsaAltura) dentroDeLaPieza = true;
+      }
+      else if (y >= 2 && y < 2.5) {
+        if (distRadioCuadrado <= 4) dentroDeLaPieza = true;
+      }
+      else if (y >= 2.5 && y < 10.5) {
+        radioMaximoEnEsaAltura = Math.sqrt(1 + (3/16) * Math.pow(y - 6.5, 2));
+        if (distRadioCuadrado <= radioMaximoEnEsaAltura * radioMaximoEnEsaAltura) dentroDeLaPieza = true;
+      }
+      else if (y >= 10.5 && y < 11) {
+        if (distRadioCuadrado <= 4) dentroDeLaPieza = true;
+      }
+      else if (y >= 11 && y < 14) {
+        if ((14 - y) >= 0) {
+          radioMaximoEnEsaAltura = Math.sqrt((4/3) * (14 - y));
+          if (distRadioCuadrado <= radioMaximoEnEsaAltura * radioMaximoEnEsaAltura) dentroDeLaPieza = true;
+        }
+      }
+      else if (y >= 14 && y <= 15) {
+        const terminoEsfera = 0.49 - Math.pow(y - 14.7, 2);
+        if (terminoEsfera >= 0) {
+          radioMaximoEnEsaAltura = Math.sqrt(terminoEsfera);
+          if (distRadioCuadrado <= radioMaximoEnEsaAltura * radioMaximoEnEsaAltura) dentroDeLaPieza = true;
+        }
+      }
+
+      // Dejamos el espacio central libre para modelar el entorno exterior alrededor
+      if (dentroDeLaPieza) continue;
+
+      const fVal = F(x, y, z);
+      const magnitudReal = Math.sqrt(fVal.x*fVal.x + fVal.y*fVal.y + fVal.z*fVal.z);
+      if (magnitudReal === 0) continue;
+
+      // Balanceo analítico por componentes logarítmicas
+      const compX = Math.sign(fVal.x) * Math.log1p(Math.abs(fVal.x));
+      const compY = Math.sign(fVal.y) * Math.log1p(Math.abs(fVal.y));
+      const compZ = Math.sign(fVal.z) * Math.log1p(Math.abs(fVal.z));
+
+      const dir = new THREE.Vector3(compX, compY, compZ);
+      dir.normalize();
+
+      // Longitud fija para máxima estabilidad visual
+      const longitudBase = 0.75; 
+
+      // Mapeo térmico de intensidad fija (Azul -> Verde -> Amarillo -> Rojo)
+      const factorFuerza = Math.min(Math.log1p(magnitudReal) / 5.5, 1.0); 
+      const color = new THREE.Color();
+      if (factorFuerza < 0.5) {
+        color.setRGB(0.0, factorFuerza * 2, 1.0 - (factorFuerza * 2));
+      } else {
+        const fHigh = (factorFuerza - 0.5) * 2;
+        color.setRGB(fHigh, 1.0 - fHigh, 0.0);
+      }
+
+      const origen = new THREE.Vector3(x, y, z);
+      const arrowHelper = new THREE.ArrowHelper(dir, origen, longitudBase, color, 0.22, 0.08);
+      grupoMatematico.add(arrowHelper);
+    }
+  }
+}
+
+// =========================================================================
+// 5. EJES GRADUADOS COMPLETOS (REGLA CARTESIANA)
+// =========================================================================
+const matEje = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 });
+grupoMatematico.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-4, 0, 0), new THREE.Vector3(4, 0, 0)]), matEje));
+grupoMatematico.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 15, 0)]), matEje));
+grupoMatematico.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -4), new THREE.Vector3(0, 0, 4)]), matEje));
+
+function crearEtiquetaNum(texto, posicion) {
+  const canvasLabel = document.createElement('canvas'); 
+  canvasLabel.width = 128; canvasLabel.height = 64;  
+  const ctx = canvasLabel.getContext('2d'); 
+  ctx.fillStyle = '#00ffcc'; ctx.font = 'bold 26px monospace'; 
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(texto, 64, 32); 
+  
+  const textura = new THREE.CanvasTexture(canvasLabel);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: textura, transparent: true }));
+  sprite.position.copy(posicion); sprite.scale.set(1.6, 0.8, 1.0); 
+  grupoMatematico.add(sprite);
+}
+
+crearEtiquetaNum("0", new THREE.Vector3(0.3, 0.3, 0));
+for (let i = -4; i <= 4; i++) { if (i !== 0) crearEtiquetaNum(i + "x", new THREE.Vector3(i, -0.4, 0)); }
+for (let j = 1; j <= 15; j++) { crearEtiquetaNum(j + "y", new THREE.Vector3(0.5, j, 0)); }
+for (let k = -4; k <= 4; k++) { if (k !== 0) crearEtiquetaNum(k + "z", new THREE.Vector3(0, -0.4, k)); }
+
+grupoMatematico.add(new THREE.AxesHelper(1));
+
+// 6. GIROSCOPIO / MOUSE
+let inicializado = false, baseAlpha = 0, rotX = 0, rotY = 0;
+function orientar(event) {
+  if (!inicializado) { baseAlpha = event.alpha; inicializado = true; }
+  rotY = (event.alpha - baseAlpha) * Math.PI / 180;
+  rotX = (event.beta - 65) * Math.PI / 180; 
+}
+const btn = document.getElementById('btn-permiso');
+btn.addEventListener('click', () => {
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission().then(state => {
+      if (state === 'granted') { window.addEventListener('deviceorientation', orientar, true); btn.style.display = 'none'; }
+    });
+  } else { window.addEventListener('deviceorientation', orientar, true); btn.style.display = 'none'; }
+});
+
+let drag = false, lx = 0, ly = 0;
+window.addEventListener('mousedown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener('mouseup', () => drag = false);
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  rotY -= (e.clientX - lx) * 0.005; rotX -= (e.clientY - ly) * 0.005;
+  lx = e.clientX; ly = e.clientY;
+});
+
+// =========================================================================
+// 7. ANIMACIÓN (SOLO ACTUALIZACIÓN DE CÁMARA RIGUROSA)
+// =========================================================================
+function animate() {
+  requestAnimationFrame(animate);
+  
+  // Rotación suave guiada por giroscopio o arrastre manual
+  grupoMatematico.rotation.y += (rotY - grupoMatematico.rotation.y) * 0.1;
+  grupoMatematico.rotation.x += (rotX - grupoMatematico.rotation.x) * 0.1;
+  
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
